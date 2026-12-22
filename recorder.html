@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تسجيل الاجتماع</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f2a4a;color:#fff;font-family:"Segoe UI",Tahoma,sans-serif;text-align:center}
+  main{padding:24px;max-width:340px}
+  #time{font-size:56px;font-variant-numeric:tabular-nums;direction:ltr}
+  button,a{font:inherit;font-size:18px;padding:14px 28px;border:0;border-radius:10px;background:#0d9488;color:#fff;cursor:pointer;display:inline-block;margin:8px;text-decoration:none}
+  button.rec{background:#dc2626}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div id="time">00:00</div>
+  <p id="msg">اضغط للبدء، واسمح باستخدام المايك.</p>
+  <button id="btn">ابدأ التسجيل</button>
+  <a id="save" hidden>تنزيل الملف</a>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const MAX_BYTES = 13 * 1024 * 1024;
+  const origin = new URLSearchParams(location.hash.slice(1)).get('origin') || '';
+  const trusted = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/i.test(origin);
+  let rec, stream, timer, chunks = [], size = 0;
+
+  $('btn').onclick = async () => {
+    if (rec && rec.state === 'recording') return rec.stop();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      $('msg').textContent = 'المايك غير متاح (' + e.name + '). اسمح به من علامة القفل جنب العنوان ثم حاول تاني.';
+      return;
+    }
+    chunks = []; size = 0; $('save').hidden = true;
+    rec = new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+    rec.ondataavailable = e => {
+      chunks.push(e.data); size += e.data.size;
+      if (size > MAX_BYTES - 200000 && rec.state === 'recording') rec.stop();
+    };
+    rec.onstop = finish;
+    rec.start(1000);
+    const t0 = Date.now();
+    timer = setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000);
+      $('time').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    }, 500);
+    $('btn').textContent = 'إيقاف وإرسال';
+    $('btn').className = 'rec';
+    $('msg').textContent = 'جاري التسجيل... سيب النافذة دي مفتوحة.';
+  };
+
+  function finish() {
+    clearInterval(timer);
+    stream.getTracks().forEach(t => t.stop());
+    $('btn').textContent = 'تسجيل جديد';
+    $('btn').className = '';
+    const type = rec.mimeType || 'audio/webm';
+    const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    const blob = new Blob(chunks, { type });
+    const name = 'recording-' + Date.now() + '.' + ext;
+    // Backup copy in case sending to the portal fails
+    $('save').href = URL.createObjectURL(blob);
+    $('save').download = name;
+    $('save').hidden = false;
+    if (window.opener && trusted) {
+      $('msg').textContent = 'جاري الإرسال للبورتال...';
+      window.opener.postMessage({ kind: 'ez-audio', blob, name, type }, origin);
+    } else {
+      $('msg').textContent = 'تعذر الإرسال. نزّل الملف وارفعه من Upload Audio File.';
+    }
+  }
+
+  window.addEventListener('message', e => {
+    if (e.origin === origin && e.data && e.data.kind === 'ez-received') window.close();
+  });
+</script>
+</body>
+</html>
